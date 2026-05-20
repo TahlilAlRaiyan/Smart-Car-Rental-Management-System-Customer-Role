@@ -1,0 +1,1228 @@
+Smart Car Rental Management System Customer Features
+
+LoginForm.cs Code:
+
+using System;
+using System.Data.SqlClient;
+using System.Windows.Forms;
+
+namespace CarRentalManagementSystem
+{
+    public partial class LoginForm : Form
+    {
+        public LoginForm()
+        {
+            InitializeComponent();
+            txtPassword.UseSystemPasswordChar = true;
+        }
+
+        private void btnLogin_Click(object sender, EventArgs e)
+        {
+            // Clear previous errors
+            lblUserError.Text = "";
+            lblPassError.Text = "";
+
+            bool isValid = true;
+
+            // Username validation
+            if (string.IsNullOrEmpty(txtUsername.Text))
+            {
+                lblUserError.Text = "Please fill up Username";
+                isValid = false;
+            }
+
+            // Password validation
+            if (string.IsNullOrEmpty(txtPassword.Text))
+            {
+                lblPassError.Text = "Please fill up Password";
+                isValid = false;
+            }
+
+            // If any error exists → stop here
+            if (!isValid)
+                return;
+
+            using (SqlConnection con = DB.GetConnection())
+            {
+                con.Open();
+
+                string query = @"SELECT UserID, Role
+                                 FROM dbo.Users
+                                 WHERE Username=@u
+                                 AND Password=@p";
+
+                SqlCommand cmd = new SqlCommand(query, con);
+
+                cmd.Parameters.AddWithValue("@u", txtUsername.Text);
+                cmd.Parameters.AddWithValue("@p", txtPassword.Text);
+
+                SqlDataReader dr = cmd.ExecuteReader();
+
+                if (dr.Read())
+                {
+                    int userId = Convert.ToInt32(dr["UserID"]);
+                    string role = dr["Role"].ToString();
+
+                    MessageBox.Show("Logged in successfully");
+
+                    DashboardForm d = new DashboardForm(userId, role);
+                    d.FormClosed += (s, args) => this.Show();
+
+                    d.Show();
+                    this.Hide();
+                }
+                else
+                {
+                    MessageBox.Show("Invalid username or password");
+                }
+            }
+        }
+
+        private void btnRegister_Click(object sender, EventArgs e)
+        {
+            RegisterForm r = new RegisterForm();
+
+            r.FormClosed += (s, args) => this.Show();
+
+            r.Show();
+            this.Hide();
+        }
+    }
+}
+
+
+RegisterForm.cs Code:
+
+using System;
+using System.Data.SqlClient;
+using System.Text;
+using System.Windows.Forms;
+
+namespace CarRentalManagementSystem
+{
+    public partial class RegisterForm : Form
+    {
+        public RegisterForm()
+        {
+            InitializeComponent();
+
+            txtPassword.UseSystemPasswordChar = true;
+
+            cmbRole.Items.Add("Customer");
+            cmbRole.Items.Add("Admin");
+
+            cmbRole.SelectedIndex = 0;
+        }
+
+        // CLEAR ERRORS
+        private void ClearErrors()
+        {
+            lblNameError.Text = "";
+            lblUsernameError.Text = "";
+            lblPassError.Text = "";
+            lblPhoneError.Text = "";
+            lblRoleError.Text = "";
+        }
+
+        // VALIDATION
+        private bool ValidateForm()
+        {
+            bool isValid = true;
+
+            if (string.IsNullOrEmpty(txtName.Text))
+            {
+                lblNameError.Text = "Please fill up Name";
+                isValid = false;
+            }
+
+            if (string.IsNullOrEmpty(txtUsername.Text))
+            {
+                lblUsernameError.Text = "Please fill up Username";
+                isValid = false;
+            }
+
+            if (string.IsNullOrEmpty(txtPassword.Text))
+            {
+                lblPassError.Text = "Please fill up Password";
+                isValid = false;
+            }
+
+            if (string.IsNullOrEmpty(txtPhone.Text))
+            {
+                lblPhoneError.Text = "Please fill up Phone";
+                isValid = false;
+            }
+
+            if (cmbRole.SelectedIndex == -1)
+            {
+                lblRoleError.Text = "Please select Role";
+                isValid = false;
+            }
+
+            return isValid;
+        }
+
+        // REGISTER BUTTON
+        private void btnRegister_Click(object sender, EventArgs e)
+        {
+            ClearErrors();
+
+            if (!ValidateForm())
+                return;
+
+            using (SqlConnection con = DB.GetConnection())
+            {
+                con.Open();
+
+                SqlTransaction tr = con.BeginTransaction();
+
+                try
+                {
+                    // DUPLICATE CHECK
+                    SqlCommand check = new SqlCommand(
+                        "SELECT COUNT(*) FROM dbo.Users WHERE Username=@u",
+                        con, tr);
+
+                    check.Parameters.AddWithValue("@u", txtUsername.Text);
+
+                    if ((int)check.ExecuteScalar() > 0)
+                    {
+                        lblUsernameError.Text = "Username already exists";
+                        tr.Rollback();
+                        return;
+                    }
+
+                    // INSERT INTO USERS
+                    SqlCommand userCmd = new SqlCommand(@"
+                        INSERT INTO dbo.Users
+                        (Username, Password, Email, Phone, Role)
+                        VALUES
+                        (@u,@p,@e,@ph,@r);
+
+                        SELECT SCOPE_IDENTITY();",
+                        con, tr);
+
+                    userCmd.Parameters.AddWithValue("@u", txtUsername.Text);
+                    userCmd.Parameters.AddWithValue("@p", txtPassword.Text);
+                    userCmd.Parameters.AddWithValue("@e", txtEmail.Text);
+                    userCmd.Parameters.AddWithValue("@ph", txtPhone.Text);
+                    userCmd.Parameters.AddWithValue("@r", cmbRole.Text);
+
+                    int userId =
+                        Convert.ToInt32(userCmd.ExecuteScalar());
+
+                    // CONFIRM DETAILS
+                    StringBuilder details = new StringBuilder();
+
+                    details.AppendLine("Confirm your details:");
+                    details.AppendLine("----------------------");
+                    details.AppendLine("Name: " + txtName.Text);
+                    details.AppendLine("Username: " + txtUsername.Text);
+                    details.AppendLine("Email: " + txtEmail.Text);
+                    details.AppendLine("Phone: " + txtPhone.Text);
+                    details.AppendLine("Role: " + cmbRole.Text);
+
+                    DialogResult result = MessageBox.Show(
+                        details.ToString(),
+                        "Confirm Registration",
+                        MessageBoxButtons.OKCancel,
+                        MessageBoxIcon.Information
+                    );
+
+                    if (result == DialogResult.Cancel)
+                    {
+                        tr.Rollback();
+                        return;
+                    }
+
+ 
+                    // ✅ SAVE INTO CUSTOMERS TABLE ONLY FOR CUSTOMER ROLE
+                    if (cmbRole.Text == "Customer")
+                    {
+                        SqlCommand cusCmd = new SqlCommand(@"
+        INSERT INTO dbo.Customers
+        (UserID, Name, Phone)
+        VALUES
+        (@id,@name,@phone)",
+                            con, tr);
+
+                        cusCmd.Parameters.AddWithValue("@id", userId);
+                        cusCmd.Parameters.AddWithValue("@name", txtName.Text);
+                        cusCmd.Parameters.AddWithValue("@phone", txtPhone.Text);
+
+                        cusCmd.ExecuteNonQuery();
+                    }
+
+                    tr.Commit();
+
+                    MessageBox.Show("Registration Successful");
+
+                    this.Close();
+                }
+                catch (Exception ex)
+                {
+                    tr.Rollback();
+                    MessageBox.Show(ex.Message);
+                }
+            }
+        }
+
+        private void btnBack_Click(object sender, EventArgs e)
+        {
+            this.Close();
+        }
+    }
+}
+
+
+DashboardForm.cs Code:
+
+
+using System;
+using System.Windows.Forms;
+
+namespace CarRentalManagementSystem
+{
+    public partial class DashboardForm : Form
+    {
+        int userId;
+        string role;
+
+        public DashboardForm(int uid, string r)
+        {
+            InitializeComponent();
+            userId = uid;
+            role = r;
+        }
+
+        private void DashboardForm_Load(object sender, EventArgs e)
+        {
+            lblWelcome.Text = "Welcome to CarOnTheGo!";
+        }
+
+        // 🚗 VIEW CARS
+        private void btnViewCars_Click(object sender, EventArgs e)
+        {
+            ViewCarsForm vc = new ViewCarsForm(userId);
+            vc.ShowDialog();
+        }
+
+        // 🔍 SEARCH (future use)
+        private void btnSearchCars_Click(object sender, EventArgs e)
+        {
+            SearchCarsForm sc = new SearchCarsForm();
+            sc.ShowDialog();
+        }
+
+        // 👤 PROFILE
+        private void btnProfile_Click(object sender, EventArgs e)
+        {
+            ProfileForm p = new ProfileForm(userId);
+            p.ShowDialog();
+        }
+
+        // 🚪 LOGOUT
+        private void btnLogout_Click(object sender, EventArgs e)
+        {
+            this.Hide();
+            LoginForm login = new LoginForm();
+            login.Show();
+        }
+
+        private void btnBookings_Click(object sender, EventArgs e)
+        {
+            MyBookingsForm mb = new MyBookingsForm(userId);
+
+            mb.ShowDialog();
+        }
+
+        private void DashboardForm_Load_1(object sender, EventArgs e)
+        {
+
+        }
+
+        private void btnPayment_Click(object sender, EventArgs e)
+        {
+            MakePaymentForm mp = new MakePaymentForm(userId);
+
+            mp.ShowDialog();
+        }
+
+        private void btnHistory_Click(object sender, EventArgs e)
+        {
+            RentalHistoryForm rh = new RentalHistoryForm(userId);
+
+            rh.ShowDialog();
+        }
+    }
+}
+
+
+ViewCarsForm.cs Code:
+
+
+using System;
+using System.Data;
+using System.Data.SqlClient;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace CarRentalManagementSystem
+{
+    public partial class ViewCarsForm : Form
+    {
+        int userId;
+
+        public ViewCarsForm(int uid)
+        {
+            InitializeComponent();
+            userId = uid;
+        }
+
+        // ✅ FORM LOAD
+        private void ViewCarsForm_Load(object sender, EventArgs e)
+        {
+            LoadCars();
+        }
+
+        // ✅ LOAD CARS
+        private void LoadCars()
+        {
+            using (SqlConnection con = DB.GetConnection())
+            {
+                con.Open();
+
+                string query = @"
+                SELECT
+                    CarID,
+                    ModelName,
+                    Brand,
+                    CarType,
+                    PricePerDay,
+                    PricePerHour,
+                    AvailabilityStatus,
+                    RegistrationNumber,
+                    FuelType,
+                    SeatCapacity,
+                    Image
+                FROM dbo.Cars";
+
+                SqlDataAdapter da =
+                    new SqlDataAdapter(query, con);
+
+                DataTable dt =
+                    new DataTable();
+
+                da.Fill(dt);
+
+                dgvCars.DataSource = dt;
+
+                // 🔥 Hide Image Path Column
+                dgvCars.Columns["Image"].Visible = false;
+            }
+        }
+
+        // 🔄 REFRESH BUTTON
+        private void btnRefresh_Click(object sender, EventArgs e)
+        {
+            LoadCars();
+        }
+
+        // 🔙 BACK BUTTON
+        private void btnBack_Click(object sender, EventArgs e)
+        {
+            this.Close();
+        }
+
+        // 🚗 BOOK CAR BUTTON
+        private void btnBook_Click(object sender, EventArgs e)
+        {
+            if (dgvCars.SelectedRows.Count == 0)
+            {
+                MessageBox.Show("Please select a car first");
+                return;
+            }
+
+            int carId =
+                Convert.ToInt32(
+                dgvCars.SelectedRows[0]
+                .Cells["CarID"].Value);
+
+            string carName =
+                dgvCars.SelectedRows[0]
+                .Cells["ModelName"].Value.ToString();
+
+            BookingForm bf =
+                new BookingForm(userId, carId, carName);
+
+            bf.ShowDialog();
+        }
+
+        // 🖼️ SHOW IMAGE WHEN ROW SELECTED
+        private void dgvCars_CellClick(object sender, DataGridViewCellEventArgs e)
+        {
+            if (e.RowIndex >= 0)
+            {
+                string imagePath =
+                    dgvCars.Rows[e.RowIndex]
+                    .Cells["Image"].Value.ToString();
+
+                try
+                {
+                    pbCarImage.Image =
+                        Image.FromFile(imagePath);
+                }
+                catch
+                {
+                    pbCarImage.Image = null;
+
+                    MessageBox.Show("Image not found");
+                }
+            }
+        }
+    }
+}
+
+
+SearchCarsForm.cs Code:
+
+
+using System;
+using System.Data;
+using System.Data.SqlClient;
+using System.Windows.Forms;
+
+namespace CarRentalManagementSystem
+{
+    public partial class SearchCarsForm : Form
+    {
+        public SearchCarsForm()
+        {
+            InitializeComponent();
+
+            // ComboBox items
+            cmbType.Items.Add("All");
+            cmbType.Items.Add("Sedan");
+            cmbType.Items.Add("SUV");
+            cmbType.Items.Add("Hatchback");
+
+            cmbType.SelectedIndex = 0;
+        }
+
+        // 🔍 SEARCH BUTTON
+        private void btnSearch_Click(object sender, EventArgs e)
+        {
+            using (SqlConnection con = DB.GetConnection())
+            {
+                con.Open();
+
+                string query = @"SELECT
+                                CarID, ModelName, Brand, CarType,
+                                PricePerDay, PricePerHour,
+                                AvailabilityStatus, RegistrationNumber,
+                                FuelType, SeatCapacity
+                                FROM dbo.Cars
+                                WHERE 1=1";
+
+                // 🔥 Dynamic Filters
+                if (!string.IsNullOrEmpty(txtModel.Text))
+                    query += " AND ModelName LIKE @model";
+
+                if (!string.IsNullOrEmpty(txtBrand.Text))
+                    query += " AND Brand LIKE @brand";
+
+                if (cmbType.Text != "All")
+                    query += " AND CarType = @type";
+
+                if (!string.IsNullOrEmpty(txtMaxPrice.Text))
+                    query += " AND PricePerDay <= @price";
+
+                SqlCommand cmd = new SqlCommand(query, con);
+
+                if (!string.IsNullOrEmpty(txtModel.Text))
+                    cmd.Parameters.AddWithValue("@model", "%" + txtModel.Text + "%");
+
+                if (!string.IsNullOrEmpty(txtBrand.Text))
+                    cmd.Parameters.AddWithValue("@brand", "%" + txtBrand.Text + "%");
+
+                if (cmbType.Text != "All")
+                    cmd.Parameters.AddWithValue("@type", cmbType.Text);
+
+                if (!string.IsNullOrEmpty(txtMaxPrice.Text))
+                    cmd.Parameters.AddWithValue("@price", txtMaxPrice.Text);
+
+                SqlDataAdapter da = new SqlDataAdapter(cmd);
+                DataTable dt = new DataTable();
+                da.Fill(dt);
+
+                dgvCars.DataSource = dt;
+            }
+        }
+
+        // 🔄 RESET BUTTON
+        private void btnReset_Click(object sender, EventArgs e)
+        {
+            txtModel.Text = "";
+            txtBrand.Text = "";
+            txtMaxPrice.Text = "";
+            cmbType.SelectedIndex = 0;
+
+            dgvCars.DataSource = null;
+        }
+
+        // 🔙 BACK BUTTON
+        private void btnBack_Click(object sender, EventArgs e)
+        {
+            this.Close();
+        }
+    }
+}
+
+
+BookingForm.cs Code:
+
+
+using System;
+using System.Data.SqlClient;
+using System.Windows.Forms;
+
+namespace CarRentalManagementSystem
+{
+    public partial class BookingForm : Form
+    {
+        int userId;
+        int carId;
+
+        public BookingForm(int uid, int cid, string carName)
+        {
+            InitializeComponent();
+
+            userId = uid;
+            carId = cid;
+
+            lblCar.Text = "Car: " + carName;
+        }
+
+        // ✅ CONFIRM BOOKING
+        private void btnConfirm_Click(object sender, EventArgs e)
+        {
+            // ✅ Date validation
+            if (dtpEnd.Value <= dtpStart.Value)
+            {
+                MessageBox.Show("End date must be after start date");
+                return;
+            }
+
+            try
+            {
+                using (SqlConnection con = DB.GetConnection())
+                {
+                    con.Open();
+
+                    // 👤 Get CustomerID
+                    string q1 = "SELECT CustomerID FROM dbo.Customers WHERE UserID=@uid";
+
+                    SqlCommand cmd1 = new SqlCommand(q1, con);
+                    cmd1.Parameters.AddWithValue("@uid", userId);
+
+                    object result = cmd1.ExecuteScalar();
+
+                    if (result == null)
+                    {
+                        MessageBox.Show("Customer not found!");
+                        return;
+                    }
+
+                    int customerId = Convert.ToInt32(result);
+
+                    // 🚗 Get Car Price Per Day
+                    string priceQuery =
+                        "SELECT PricePerDay FROM dbo.Cars WHERE CarID=@carid";
+
+                    SqlCommand priceCmd =
+                        new SqlCommand(priceQuery, con);
+
+                    priceCmd.Parameters.AddWithValue("@carid", carId);
+
+                    decimal pricePerDay =
+                        Convert.ToDecimal(priceCmd.ExecuteScalar());
+
+                    // 📅 Calculate Total Days
+                    int totalDays =
+                        (dtpEnd.Value - dtpStart.Value).Days;
+
+                    if (totalDays <= 0)
+                    {
+                        totalDays = 1;
+                    }
+
+                    // 💰 Calculate Total Amount
+                    decimal totalAmount =
+                        totalDays * pricePerDay;
+
+                    // 📝 Insert Booking
+                    string q2 = @"
+                    INSERT INTO dbo.Bookings
+                    (
+                        CustomerID,
+                        CarID,
+                        StartDate,
+                        EndDate,
+                        BookingStatus,
+                        TotalAmount
+                    )
+                    VALUES
+                    (
+                        @cid,
+                        @car,
+                        @start,
+                        @end,
+                        'Pending',
+                        @amount
+                    )";
+
+                    SqlCommand cmd2 =
+                        new SqlCommand(q2, con);
+
+                    cmd2.Parameters.AddWithValue("@cid", customerId);
+                    cmd2.Parameters.AddWithValue("@car", carId);
+                    cmd2.Parameters.AddWithValue("@start", dtpStart.Value);
+                    cmd2.Parameters.AddWithValue("@end", dtpEnd.Value);
+                    cmd2.Parameters.AddWithValue("@amount", totalAmount);
+
+                    cmd2.ExecuteNonQuery();
+
+                    // ✅ Success Message
+                    MessageBox.Show(
+                        "Booking Successful!\n\n" +
+                        "Total Days: " + totalDays +
+                        "\nTotal Amount: " + totalAmount + " BDT"
+                    );
+
+                    this.Close();
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error: " + ex.Message);
+            }
+        }
+
+        // ❌ CANCEL
+        private void btnCancel_Click(object sender, EventArgs e)
+        {
+            this.Close();
+        }
+
+        // ✅ FORM LOAD
+        private void BookingForm_Load(object sender, EventArgs e)
+        {
+
+        }
+    }
+}
+
+
+MyBookingsForm.cs Code:
+
+
+
+using System;
+using System.Data;
+using System.Data.SqlClient;
+using System.Windows.Forms;
+
+namespace CarRentalManagementSystem
+{
+    public partial class MyBookingsForm : Form
+    {
+        int userId;
+
+        public MyBookingsForm(int uid)
+        {
+            InitializeComponent();
+            userId = uid;
+        }
+
+        // ✅ FORM LOAD
+        private void MyBookingsForm_Load(object sender, EventArgs e)
+        {
+            LoadBookings();
+        }
+
+        // ✅ LOAD BOOKINGS
+        private void LoadBookings()
+        {
+            using (SqlConnection con = DB.GetConnection())
+            {
+                con.Open();
+
+                string query = @"
+                SELECT
+                    b.BookingID,
+                    c.ModelName,
+                    b.StartDate,
+                    b.EndDate,
+                    b.TotalAmount,
+                    b.BookingStatus
+                FROM dbo.Bookings b
+                INNER JOIN dbo.Customers cu
+                    ON b.CustomerID = cu.CustomerID
+                INNER JOIN dbo.Cars c
+                    ON b.CarID = c.CarID
+                WHERE cu.UserID = @uid";
+
+                SqlCommand cmd =
+                    new SqlCommand(query, con);
+
+                cmd.Parameters.AddWithValue("@uid", userId);
+
+                SqlDataAdapter da =
+                    new SqlDataAdapter(cmd);
+
+                DataTable dt = new DataTable();
+
+                da.Fill(dt);
+
+                dgvBookings.DataSource = dt;
+            }
+        }
+
+        // ✅ REFRESH
+        private void btnRefresh_Click(object sender, EventArgs e)
+        {
+            LoadBookings();
+        }
+
+        // ✅ CANCEL BOOKING
+        private void btnCancelBooking_Click(object sender, EventArgs e)
+        {
+            if (dgvBookings.SelectedRows.Count == 0)
+            {
+                MessageBox.Show("Please select a booking");
+                return;
+            }
+
+            int bookingId = Convert.ToInt32(
+                dgvBookings.SelectedRows[0]
+                .Cells["BookingID"].Value);
+
+            string status = dgvBookings.SelectedRows[0]
+                .Cells["BookingStatus"].Value.ToString();
+
+            if (status == "Cancelled")
+            {
+                MessageBox.Show("Booking already cancelled");
+                return;
+            }
+
+            DialogResult result = MessageBox.Show(
+                "Are you sure you want to cancel this booking?",
+                "Confirm",
+                MessageBoxButtons.YesNo);
+
+            if (result == DialogResult.Yes)
+            {
+                using (SqlConnection con = DB.GetConnection())
+                {
+                    con.Open();
+
+                    // ❌ Cancel booking
+                    string query =
+                        "UPDATE dbo.Bookings SET BookingStatus='Cancelled' WHERE BookingID=@id";
+
+                    SqlCommand cmd =
+                        new SqlCommand(query, con);
+
+                    cmd.Parameters.AddWithValue("@id", bookingId);
+
+                    cmd.ExecuteNonQuery();
+
+                    MessageBox.Show("Booking Cancelled!");
+
+                    LoadBookings();
+                }
+            }
+        }
+
+        // ✅ BACK
+        private void btnBack_Click(object sender, EventArgs e)
+        {
+            this.Close();
+        }
+    }
+}
+
+
+RentalHistoryForm.cs Code:
+
+
+using System;
+using System.Data;
+using System.Data.SqlClient;
+using System.Windows.Forms;
+
+namespace CarRentalManagementSystem
+{
+    public partial class RentalHistoryForm : Form
+    {
+        int userId;
+
+        public RentalHistoryForm(int uid)
+        {
+            InitializeComponent();
+            userId = uid;
+        }
+
+        // ✅ FORM LOAD
+        private void RentalHistoryForm_Load(object sender, EventArgs e)
+        {
+            LoadHistory();
+        }
+
+        // ✅ LOAD RENTAL HISTORY
+        private void LoadHistory()
+        {
+            using (SqlConnection con = DB.GetConnection())
+            {
+                con.Open();
+
+                string query = @"
+                SELECT
+                    b.BookingID,
+                    c.ModelName,
+                    b.StartDate,
+                    b.EndDate,
+                    b.TotalAmount,
+                    b.BookingStatus
+                FROM dbo.Bookings b
+                INNER JOIN dbo.Customers cu
+                    ON b.CustomerID = cu.CustomerID
+                INNER JOIN dbo.Cars c
+                    ON b.CarID = c.CarID
+                WHERE cu.UserID = @uid
+                AND b.BookingStatus = 'Paid'";
+
+                SqlCommand cmd =
+                    new SqlCommand(query, con);
+
+                cmd.Parameters.AddWithValue("@uid", userId);
+
+                SqlDataAdapter da =
+                    new SqlDataAdapter(cmd);
+
+                DataTable dt = new DataTable();
+
+                da.Fill(dt);
+
+                dgvHistory.DataSource = dt;
+            }
+        }
+
+        // ✅ REFRESH
+        private void btnRefresh_Click(object sender, EventArgs e)
+        {
+            LoadHistory();
+        }
+
+        // ✅ BACK
+        private void btnBack_Click(object sender, EventArgs e)
+        {
+            this.Close();
+        }
+    }
+}
+
+
+MakePaymentForm.cs Code:
+
+
+
+using System;
+using System.Data;
+using System.Data.SqlClient;
+using System.Windows.Forms;
+
+namespace CarRentalManagementSystem
+{
+    public partial class MakePaymentForm : Form
+    {
+        int userId;
+
+        public MakePaymentForm(int uid)
+        {
+            InitializeComponent();
+            userId = uid;
+        }
+
+        // ✅ FORM LOAD
+        private void MakePaymentForm_Load(object sender, EventArgs e)
+        {
+            // ✅ Payment Methods
+            cmbMethod.Items.Add("Bkash");
+            cmbMethod.Items.Add("Nagad");
+            cmbMethod.Items.Add("Cash");
+
+            LoadPayments();
+        }
+
+        // ✅ LOAD BOOKINGS
+        private void LoadPayments()
+        {
+            using (SqlConnection con = DB.GetConnection())
+            {
+                con.Open();
+
+                string query = @"
+                SELECT
+                    b.BookingID,
+                    c.ModelName,
+                    b.TotalAmount,
+                    b.BookingStatus
+                FROM dbo.Bookings b
+                INNER JOIN dbo.Customers cu
+                    ON b.CustomerID = cu.CustomerID
+                INNER JOIN dbo.Cars c
+                    ON b.CarID = c.CarID
+                WHERE cu.UserID = @uid
+                AND b.BookingStatus != 'Paid'
+                AND b.BookingStatus != 'Cancelled'";
+
+                SqlCommand cmd =
+                    new SqlCommand(query, con);
+
+                cmd.Parameters.AddWithValue("@uid", userId);
+
+                SqlDataAdapter da =
+                    new SqlDataAdapter(cmd);
+
+                DataTable dt = new DataTable();
+
+                da.Fill(dt);
+
+                dgvPayments.DataSource = dt;
+            }
+        }
+
+        // ✅ PAY NOW
+        private void btnPay_Click(object sender, EventArgs e)
+        {
+            if (dgvPayments.SelectedRows.Count == 0)
+            {
+                MessageBox.Show("Please select a booking");
+                return;
+            }
+
+            if (cmbMethod.SelectedIndex == -1)
+            {
+                MessageBox.Show("Please select payment method");
+                return;
+            }
+
+            int bookingId = Convert.ToInt32(
+                dgvPayments.SelectedRows[0]
+                .Cells["BookingID"].Value);
+
+            decimal amount = Convert.ToDecimal(
+                dgvPayments.SelectedRows[0]
+                .Cells["TotalAmount"].Value);
+
+            string paymentMethod = cmbMethod.Text;
+
+            using (SqlConnection con = DB.GetConnection())
+            {
+                con.Open();
+
+                // ✅ Insert Payment
+                string query = @"
+                INSERT INTO dbo.Payments
+                (
+                    BookingID,
+                    Amount,
+                    PaymentDate,
+                    PaymentMethod,
+                    PaymentStatus,
+                    TransactionRef
+                )
+                VALUES
+                (
+                    @bid,
+                    @amount,
+                    GETDATE(),
+                    @method,
+                    'Paid',
+                    @trx
+                )";
+
+                SqlCommand cmd =
+                    new SqlCommand(query, con);
+
+                cmd.Parameters.AddWithValue("@bid", bookingId);
+                cmd.Parameters.AddWithValue("@amount", amount);
+                cmd.Parameters.AddWithValue("@method", paymentMethod);
+
+                // ✅ Transaction Ref
+                string trx =
+                    "TRX" + DateTime.Now.Ticks;
+
+                cmd.Parameters.AddWithValue("@trx", trx);
+
+                cmd.ExecuteNonQuery();
+
+                // ✅ Update Booking Status
+                string update =
+                    "UPDATE dbo.Bookings SET BookingStatus='Paid' WHERE BookingID=@id";
+
+                SqlCommand updateCmd =
+                    new SqlCommand(update, con);
+
+                updateCmd.Parameters.AddWithValue("@id", bookingId);
+
+                updateCmd.ExecuteNonQuery();
+
+                MessageBox.Show("Payment Successful!");
+
+                LoadPayments();
+            }
+        }
+
+        // ✅ REFRESH
+        private void btnRefresh_Click(object sender, EventArgs e)
+        {
+            LoadPayments();
+        }
+
+        // ✅ BACK
+        private void btnBack_Click(object sender, EventArgs e)
+        {
+            this.Close();
+        }
+    }
+}
+
+
+
+ProfileForm.cs Code:
+
+
+
+using System;
+using System.Data.SqlClient;
+using System.Windows.Forms;
+
+namespace CarRentalManagementSystem
+{
+    public partial class ProfileForm : Form
+    {
+        int userId;
+
+        public ProfileForm(int uid)
+        {
+            InitializeComponent();
+            userId = uid;
+        }
+
+        private void ProfileForm_Load(object sender, EventArgs e)
+        {
+            LoadProfile();
+        }
+
+        private void LoadProfile()
+        {
+            using (SqlConnection con = DB.GetConnection())
+            {
+                con.Open();
+
+                string query = @"
+                SELECT
+                    u.Username,
+                    u.Email,
+                    u.Phone,
+                    u.Role,
+                    c.Name
+                FROM dbo.Users u
+                JOIN dbo.Customers c
+                    ON u.UserID = c.UserID
+                WHERE u.UserID = @id";
+
+                SqlCommand cmd =
+                    new SqlCommand(query, con);
+
+                cmd.Parameters.AddWithValue("@id", userId);
+
+                SqlDataReader dr = cmd.ExecuteReader();
+
+                if (dr.Read())
+                {
+                    txtName.Text =
+                        dr["Name"].ToString();
+
+                    txtUsername.Text =
+                        dr["Username"].ToString();
+
+                    txtEmail.Text =
+                        dr["Email"].ToString();
+
+                    txtPhone.Text =
+                        dr["Phone"].ToString();
+
+                    txtRole.Text =
+                        dr["Role"].ToString();
+                }
+                else
+                {
+                    MessageBox.Show("User not found");
+                }
+            }
+        }
+
+        private void btnBack_Click(object sender, EventArgs e)
+        {
+            this.Close();
+        }
+    }
+}
+
+
+Program.cs Code:
+
+
+using System;
+using System.Windows.Forms;
+
+namespace CarRentalManagementSystem
+{
+    static class Program
+    {
+        [STAThread]
+        static void Main()
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            Application.Run(new LoginForm());
+        }
+    }
+}
+
+
+
+DB.cs Code:
+
+
+using System.Data.SqlClient;
+using System.Drawing;
+
+namespace CarRentalManagementSystem
+{
+    public static class DB
+    {
+        public static string connString =
+            "Data Source=_THE_SOWRDFISH_\\SQLEXPRESS;Initial Catalog=car3;Integrated Security=True;TrustServerCertificate=True";
+
+        public static SqlConnection GetConnection()
+        {
+            return new SqlConnection(connString);
+        }
+    }
+}
